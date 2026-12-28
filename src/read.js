@@ -8,6 +8,7 @@ import yazl from 'yazl';
 import sharp from 'sharp';
 import { CONFIG_DIR, PARTIAL, ROOT, TRASH } from './config.js';
 import { HttpError } from './errors.js';
+import { findStores } from './pools.js';
 import { partialIn } from './ops.js';
 import { isInside, resolve, resolveEntry } from './paths.js';
 
@@ -49,26 +50,19 @@ export async function setLabel(shares, label) {
   await fs.rename(LABELS + '.tmp', LABELS);
 }
 
-/** Shares grouped by the storage they sit on, so shared free space is shown once. */
+/** The real storages, and which of them each share uses. */
 export async function storage() {
-  const pools = [];
-  for (const s of await list('/')) {
-    const st = await fs.statfs(path.join(ROOT, s.name)).catch(() => null);
-    const total = st ? st.blocks * st.bsize : 0;
-    const free = st ? st.bavail * st.bsize : 0;
-    // Free space drifts between two reads on a busy server, so allow a little slack.
-    const same = pools.find((p) => p.total === total && Math.abs(p.free - free) <= total / 1000);
-    if (same) same.shares.push(s.name); else pools.push({ total, free, shares: [s.name] });
-  }
-  const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare;
-  for (const p of pools) p.shares.sort(byName);
-  pools.sort((a, b) => b.shares.length - a.shares.length || b.total - a.total || byName(a.shares[0], b.shares[0]));
+  const sizes = await Promise.all((await list('/')).map(async ({ name }) => {
+    const st = await fs.statfs(path.join(ROOT, name)).catch(() => null);
+    return { name, total: st ? st.blocks * st.bsize : 0, free: st ? st.bavail * st.bsize : 0 };
+  }));
+  const { stores, on, combined } = findStores(sizes);
   const labels = await loadLabels();
-  pools.forEach((p, i) => {
-    const named = p.shares.find((s) => labels.has(s));
-    p.label = named ? labels.get(named) : pools.length > 1 ? `Storage ${i + 1}` : 'Shares';
-  });
-  return pools;
+  // Shares spanning array and pool are an Unraid pattern, where the array is the big one.
+  const guess = (i) => (combined ? (i === 0 ? 'Array' : stores.length === 2 ? 'Cache' : `Pool ${i}`) : stores.length > 1 ? `Disk ${i + 1}` : 'Disk');
+  const named = stores.map((s, i) => ({ ...s, label: labels.get(s.shares.find((n) => labels.has(n))) ?? guess(i) }));
+  const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare;
+  return { stores: named, shares: sizes.map((s) => ({ name: s.name, on: on[s.name] })).sort((a, b) => byName(a.name, b.name)) };
 }
 
 export async function search(rel, query, signal, limit = 500, ms = 30_000) {

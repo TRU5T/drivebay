@@ -51,7 +51,7 @@ const tickets = new Map(); // short-lived, single-use zip downloads
 // ---------- routes ----------
 const routes = {
   'GET /api/list': async ({ q, res }) => json(res, { entries: await read.list('/' + segments(q('path') ?? '').join('/')) }),
-  'GET /api/storage': async ({ res }) => json(res, { pools: await read.storage(), readOnly: READ_ONLY }),
+  'GET /api/storage': async ({ res }) => json(res, { ...await read.storage(), readOnly: READ_ONLY }),
   'GET /api/search': async ({ q, res }) => json(res, await read.search('/' + segments(q('path') ?? '').join('/'), q('q') ?? '', closed(res))),
   'GET /api/file': ({ req, res, q }) => read.sendFile(req, res, q('path') ?? '', q('download') === '1'),
   'GET /api/thumb': ({ req, res, q }) => read.thumb(req, res, q('path') ?? ''),

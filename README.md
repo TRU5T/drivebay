@@ -34,11 +34,11 @@ With Docker Compose instead: put `PASSWORD=...` in a `.env` file next to `docker
 | Path | Purpose |
 | --- | --- |
 | `/data` | Each folder in here appears as a share. Map `/mnt/user`, or map single shares such as `/mnt/user/Media` to `/data/Media`. |
-| `/config` | Sign-in key, sidebar section names and cached thumbnails. |
+| `/config` | Sign-in key, storage names and cached thumbnails. |
 
-## Sidebar sections
+## Storage in the sidebar
 
-Shares that sit on the same storage are grouped, with one free-space bar per group. Groups start out as "Storage 1", "Storage 2" and so on; use the pencil to give each one its own name, such as Array or Cache.
+Each real storage is shown once, and every share says which it uses. Unraid doesn't give containers the names of pools, so Drivebay works out "Array" and "Cache" from the sizes. Click a name to change it.
 
 ## Good to know
 

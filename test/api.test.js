@@ -80,10 +80,10 @@ test('lists, searches and serves ranges', async () => {
 });
 
 test('storage sections have names that can be changed', async () => {
-  const pools = async () => (await (await call('GET', '/api/storage')).json()).pools;
-  assert.equal((await pools())[0].label, 'Shares');
+  const stores = async () => (await (await call('GET', '/api/storage')).json()).stores;
+  assert.equal((await stores())[0].label, 'Disk');
   assert.equal((await call('POST', '/api/label', { shares: ['A', 'B'], label: ' Array ' })).status, 200);
-  assert.equal((await pools())[0].label, 'Array');
+  assert.equal((await stores())[0].label, 'Array');
   assert.equal((await call('POST', '/api/label', { shares: ['A'], label: '  ' })).status, 400);
 });
 

@@ -77,7 +77,7 @@ async function api(method, url, data, signal) {
 // ---------- state ----------
 const S = {
   mode: 'files', path: '/', query: '', entries: [], truncated: false, error: '', loading: false,
-  picked: new Set(), anchor: null, clip: null, pools: [], readOnly: false,
+  picked: new Set(), anchor: null, clip: null, stores: [], shares: [], readOnly: false,
   view: localStorage.view === 'grid' ? 'grid' : 'list', sort: localStorage.sort || 'name', desc: localStorage.desc === '1',
 };
 let ui = {};
@@ -127,7 +127,7 @@ async function load({ keep = false } = {}) {
   render();
 }
 async function loadStorage() {
-  try { const r = await api('GET', '/api/storage'); S.pools = r.pools; S.readOnly = r.readOnly; renderRail(); renderTools(); }
+  try { const r = await api('GET', '/api/storage'); S.stores = r.stores; S.shares = r.shares; S.readOnly = r.readOnly; renderRail(); renderTools(); }
   catch (e) { fail(e); }
 }
 const refresh = () => { load({ keep: true }); loadStorage(); };
@@ -180,20 +180,25 @@ function renderRail() {
   if (!ui.rail) return;
   const current = S.mode === 'trash' ? null : S.path.split('/')[1];
   const bay = (ico, label, on, click) => h('button', { type: 'button', className: 'bay', title: label, 'aria-current': on ? 'page' : null, onclick: () => { ui.rail.classList.remove('open'); click(); } }, icon(ico), h('span', {}, label));
-  ui.rail.replaceChildren(
+  ui.rail.replaceChildren(...[
     h('div', { className: 'brand' }, h('img', { src: '/icon.svg', alt: '' }), 'Drivebay'),
-    ...S.pools.map((p) => {
+    S.stores.length > 0 && h('section', { className: 'stores' }, h('h2', {}, 'Storage'), S.stores.map((p) => {
       const used = p.total ? 1 - p.free / p.total : 0;
       const fill = h('i', { className: used > .92 ? 'full' : '' });
       fill.style.width = `${used * 100}%`;
-      return h('section', { className: 'pool', 'aria-label': p.label },
-        h('div', { className: 'pool-name' }, h('h2', { title: p.label }, p.label), btn('edit', `Rename ${p.label}`, () => labelPool(p), { only: true })),
-        p.total > 0 && h('div', { className: 'meter' }, h('strong', {}, bytes(p.free)), ` free of ${bytes(p.total)}`, h('div', { className: 'bar' }, fill)),
-        p.shares.map((s) => bay('bay', s, s === current, () => go('/' + s))));
-    }),
+      return h('div', { className: 'store' },
+        h('button', { type: 'button', className: 'store-name', title: `Rename ${p.label}`, onclick: () => labelStore(p) }, h('span', {}, p.label), icon('edit')),
+        p.total > 0 && [h('div', { className: 'bar' }, fill), h('p', {}, `${bytes(p.free)} free of ${bytes(p.total)}`)]);
+    })),
+    h('section', { className: 'shares' }, h('h2', {}, 'Shares'), S.shares.map((s) => {
+      const el = bay('bay', s.name, s.name === current, () => go('/' + s.name));
+      if (S.stores.length > 1) el.append(h('small', {}, s.on.map((i) => S.stores[i].label).join(' + ')));
+      return el;
+    })),
     h('div', { className: 'end' },
       bay('trash', 'Trash', S.mode === 'trash', () => { location.hash = 'trash'; }),
-      bay('out', 'Sign out', false, async () => { await api('POST', '/api/logout').catch(() => {}); showLogin(); })));
+      bay('out', 'Sign out', false, async () => { await api('POST', '/api/logout').catch(() => {}); showLogin(); })),
+  ].filter(Boolean));
 }
 
 function render() {
@@ -412,8 +417,8 @@ const rename = attempt(async (e) => {
   if (name == null || name === e.name) return;
   await api('POST', '/api/rename', { path: e.path, name }); refresh();
 });
-const labelPool = attempt(async (p) => {
-  const label = await ask({ title: 'Name this section', body: `Holds ${p.shares.join(', ')}`, input: p.label, actions: [{ label: 'Save name' }] });
+const labelStore = attempt(async (p) => {
+  const label = await ask({ title: 'Name this storage', body: `${bytes(p.total)} in total. Only used by: ${p.shares.join(', ')}.`, input: p.label, actions: [{ label: 'Save name' }] });
   if (label == null || label === p.label) return;
   await api('POST', '/api/label', { shares: p.shares, label }); await loadStorage();
 });
