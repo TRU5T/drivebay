@@ -98,7 +98,7 @@ function sortEntries() {
 
 // ---------- navigation: the address bar holds the location ----------
 const pathHash = (p) => '#' + p.split('/').map(enc).join('/');
-const go = (p) => { if (location.hash === pathHash(p)) load(); else location.hash = pathHash(p); };
+const go = (p) => { fromTop = true; if (location.hash === pathHash(p)) load(); else location.hash = pathHash(p); };
 function readHash() {
   const raw = location.hash.slice(1) || '/';
   S.query = '';
@@ -107,16 +107,42 @@ function readHash() {
   try { S.path = decodeURIComponent(p) || '/'; S.query = q ? decodeURIComponent(q) : ''; } catch { S.path = '/'; }
   S.mode = S.query ? 'search' : 'files';
 }
+// Folders already visited, so going back is instant and lands where you were.
+const visited = new Map();
+let here = '', fromTop = false;
+function remember() {
+  if (S.loading || S.error) return;
+  visited.delete(here);
+  visited.set(here, { entries: S.entries, truncated: S.truncated, top: ui.list.scrollTop });
+  if (visited.size > 40) visited.delete(visited.keys().next().value);
+}
+function navigate() {
+  remember();
+  readHash();
+  here = location.hash;
+  const known = visited.get(here), top = fromTop ? 0 : known?.top ?? 0;
+  fromTop = false;
+  if (!known) return load();
+  Object.assign(S, { entries: known.entries, truncated: known.truncated, anchor: null, error: '', loading: false });
+  S.picked.clear(); sortEntries(); waiting(false); render();
+  ui.list.scrollTop = top;
+  load({ keep: true }); // quietly pick up anything that changed
+}
+/** While the next folder is fetched the current one stays up, but can't be used. */
+function waiting(on) { ui.list.inert = on; ui.wait.hidden = !on; }
+
 async function load({ keep = false } = {}) {
   loadCtl?.abort();
   const ctl = loadCtl = new AbortController();
-  if (!keep) { S.picked.clear(); S.entries = []; S.anchor = null; S.loading = true; S.error = ''; render(); }
+  if (!keep) { S.picked.clear(); S.anchor = null; S.loading = true; S.error = ''; waiting(true); render(); }
   const url = S.mode === 'trash' ? '/api/trash' : S.mode === 'search' ? `/api/search?path=${enc(S.path)}&q=${enc(S.query)}` : `/api/list?path=${enc(S.path)}`;
   try {
     const r = await api('GET', url, undefined, ctl.signal);
     if (ctl !== loadCtl) return;
+    const before = keep && !S.loading && !S.error && JSON.stringify(S.entries);
     S.entries = r.entries; S.truncated = !!r.truncated; S.error = '';
     sortEntries();
+    if (before && before === JSON.stringify(S.entries)) return; // nothing new to draw
     const alive = new Set(S.entries.map(keyOf));
     for (const k of S.picked) if (!alive.has(k)) S.picked.delete(k);
   } catch (e) {
@@ -124,19 +150,21 @@ async function load({ keep = false } = {}) {
     S.entries = []; S.error = e.message;
   }
   S.loading = false;
+  waiting(false);
+  if (!keep) ui.list.scrollTop = 0;
   render();
 }
 async function loadStorage() {
   try { const r = await api('GET', '/api/storage'); S.stores = r.stores; S.shares = r.shares; S.readOnly = r.readOnly; renderRail(); renderTools(); }
   catch (e) { fail(e); }
 }
-const refresh = () => { load({ keep: true }); loadStorage(); };
+const refresh = () => { visited.clear(); load({ keep: true }); loadStorage(); };
 
 // ---------- frame ----------
 function showLogin() {
   if (document.querySelector('.login')) return;
   document.querySelectorAll('dialog').forEach((d) => d.remove());
-  loadCtl?.abort(); ui = {};
+  loadCtl?.abort(); ui = {}; visited.clear(); S.entries = [];
   const err = h('p', { className: 'error', role: 'alert' });
   const pw = h('input', { className: 'field', type: 'password', name: 'password', autocomplete: 'current-password', required: true });
   document.body.replaceChildren(h('main', { className: 'login' }, h('form', {
@@ -150,12 +178,13 @@ function showLogin() {
 }
 
 function start() {
-  readHash();
+  readHash(); here = location.hash;
   ui.rail = h('nav', { className: 'rail', 'aria-label': 'Shares' });
   ui.crumbs = h('div', { className: 'crumbs' });
   ui.search = h('input', { className: 'field', type: 'search', placeholder: 'Search this folder', 'aria-label': 'Search this folder and everything in it' });
   ui.tools = h('div', { className: 'tools' });
   ui.list = h('div', { className: 'list', tabIndex: -1 });
+  ui.wait = h('div', { className: 'wait', hidden: true, role: 'progressbar', 'aria-label': 'Opening folder' });
   ui.drop = h('div', { className: 'drop', hidden: true }, 'Drop to upload here');
   ui.dock = h('div', { className: 'dock', role: 'status' });
   ui.files = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => pickUpload(ui.files) });
@@ -169,17 +198,24 @@ function start() {
         const q = ui.search.value.trim(), at = S.mode === 'trash' ? '/' : S.path;
         location.hash = pathHash(at) + (q ? '?q=' + enc(q) : '');
       } }, icon('search'), ui.search)),
-    ui.tools, ui.list, ui.drop);
+    ui.tools, ui.wait, ui.list, ui.drop);
   main.addEventListener('click', () => ui.rail.classList.remove('open'));
   bindDrop(main);
   document.body.replaceChildren(h('div', { className: 'app' }, ui.rail, main), ui.dock, ui.files, ui.folder);
   load(); loadStorage(); pollJobs();
 }
 
+/** Phones photograph the page for the swipe-back animation as it changes, so the
+    sidebar has to be fully gone, and painted that way, before moving on. */
+function closeRail(then) {
+  if (!ui.rail.classList.contains('open')) return then();
+  ui.rail.classList.remove('open');
+  requestAnimationFrame(() => requestAnimationFrame(then));
+}
 function renderRail() {
   if (!ui.rail) return;
   const current = S.mode === 'trash' ? null : S.path.split('/')[1];
-  const bay = (ico, label, on, click) => h('button', { type: 'button', className: 'bay', title: label, 'aria-current': on ? 'page' : null, onclick: () => { ui.rail.classList.remove('open'); click(); } }, icon(ico), h('span', {}, label));
+  const bay = (ico, label, on, click) => h('button', { type: 'button', className: 'bay', title: label, 'aria-current': on ? 'page' : null, onclick: () => closeRail(click) }, icon(ico), h('span', {}, label));
   ui.rail.replaceChildren(...[
     h('div', { className: 'brand' }, h('img', { src: '/icon.svg', alt: '' }), 'Drivebay'),
     S.stores.length > 0 && h('section', { className: 'stores' }, h('h2', {}, 'Storage'), S.stores.map((p) => {
@@ -265,7 +301,10 @@ let more;
 function renderList() {
   more?.disconnect();
   const box = ui.list, top = box.scrollTop;
-  if (S.loading) return box.replaceChildren(h('div', { className: 'empty' }, S.mode === 'search' ? h('p', {}, 'Searching. Large shares can take up to 30 seconds.') : 'Loading'));
+  if (S.loading) {
+    if (S.mode === 'search') box.replaceChildren(h('div', { className: 'empty' }, h('p', {}, 'Searching. Large shares can take up to 30 seconds.')));
+    return;
+  }
   if (S.error) return box.replaceChildren(h('div', { className: 'empty' }, h('h2', {}, 'This folder can’t be opened'), h('p', {}, S.error), btn('reload', 'Try again', () => load())));
   if (!S.entries.length) return box.replaceChildren(emptyState());
 
@@ -619,7 +658,7 @@ function preview(first) {
     if (kind === 'image') return stage.replaceChildren(h('img', { src, alt: e.name, onerror: bad('This image can’t be shown in the browser.') }));
     if (kind === 'video' || kind === 'audio') return stage.replaceChildren(h(kind, { src, controls: true, autoplay: true, onerror: bad(`Your browser can’t play this ${kind} format.`) }));
     if (kind === 'pdf') return stage.replaceChildren(h('iframe', { src, title: e.name }));
-    stage.replaceChildren(h('p', {}, 'Loading'));
+    stage.replaceChildren();
     try {
       const r = await api('GET', `/api/text?path=${enc(e.path)}`);
       if (e !== target) return;
@@ -642,7 +681,7 @@ addEventListener('keydown', (ev) => {
     if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); items[(i + (ev.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus(); }
     return;
   }
-  if (!ui.list || document.querySelector('dialog[open]')) return;
+  if (!ui.list || S.loading || document.querySelector('dialog[open]')) return;
   if (/^(INPUT|TEXTAREA)$/.test(ev.target.tagName) && ev.target.type !== 'checkbox') return;
   const sel = pickedEntries(), mod = ev.ctrlKey || ev.metaKey, key = ev.key.toLowerCase(), files = S.mode !== 'trash';
   const act = (label) => files && sel.length && actionsFor(sel).find((a) => a.label === label)?.run;
@@ -663,6 +702,6 @@ addEventListener('keydown', (ev) => {
   };
   if (fn) { ev.preventDefault(); fn(); }
 });
-addEventListener('hashchange', () => { if (ui.list) { closeMenu(); readHash(); load(); } });
+addEventListener('hashchange', () => { if (ui.list) { closeMenu(); navigate(); } });
 
 start();

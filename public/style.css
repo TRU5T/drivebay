@@ -80,6 +80,10 @@ h1, h2, p { margin: 0; }
 .tools .count { padding: 0 .5rem; font-weight: 600; white-space: nowrap; }
 .menu-btn { display: none; }
 
+/* Only shows when a folder is slow, such as a disk spinning up. */
+.wait { height: 2px; margin-top: -2px; background: var(--accent); transform-origin: left; animation: wait 8s .7s cubic-bezier(.1, .7, .3, 1) both; }
+@keyframes wait { from { transform: scaleX(0); } to { transform: scaleX(.95); } }
+
 /* listing */
 .list { flex: 1; overflow: auto; padding: 0 1rem 6rem; outline: none; }
 .row { display: grid; grid-template-columns: 2rem minmax(0, 1fr) 6.5rem 11rem 2.25rem; align-items: center; gap: .5rem; min-height: 2.6rem; border-radius: 6px; }
@@ -146,8 +150,9 @@ dialog::backdrop { background: rgb(6 20 26 / .55); }
 
 @media (max-width: 760px) {
   .app { grid-template-columns: minmax(0, 1fr); }
-  .rail { position: fixed; inset: 0 auto 0 0; width: min(18rem, 85vw); z-index: 20; visibility: hidden; transform: translateX(-100%); transition: transform .18s, visibility .18s; box-shadow: var(--float); }
-  .rail.open { transform: none; visibility: visible; }
+  .rail { position: fixed; inset: 0 auto 0 0; width: min(18rem, 85vw); z-index: 20; visibility: hidden; transform: translateX(-100%); }
+  /* Slides in, but closes at once: see closeRail in app.js. */
+  .rail.open { transform: none; visibility: visible; transition: transform .18s; box-shadow: var(--float); }
   .menu-btn { display: inline-flex; }
   .top { flex-wrap: wrap; padding: .5rem .75rem; } .search { width: 100%; order: 3; }
   .tools { padding: 0 .75rem .35rem; } .tools .btn.lbl { padding: 0 .6rem; }
