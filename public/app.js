@@ -32,7 +32,7 @@ function h(tag, props = {}, ...kids) {
     else if (k in el && !k.startsWith('aria')) el[k] = v;
     else el.setAttribute(k, v);
   }
-  el.append(...kids.flat().filter((x) => x != null && x !== false));
+  el.append(...kids.flat(Infinity).filter((x) => x != null && x !== false));
   return el;
 }
 const btn = (ico, label, onclick, { cls = '', only = false, ...rest } = {}) =>
@@ -160,7 +160,7 @@ function start() {
   ui.dock = h('div', { className: 'dock', role: 'status' });
   ui.files = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => pickUpload(ui.files) });
   ui.folder = h('input', { type: 'file', webkitdirectory: true, hidden: true, onchange: () => pickUpload(ui.folder) });
-  const main = h('main', { className: 'main' },
+  const main = h('main', { className: 'pane' },
     h('div', { className: 'top' },
       btn('rows', 'Show shares', (e) => { e.stopPropagation(); ui.rail.classList.toggle('open'); }, { only: true, cls: 'menu-btn' }),
       ui.crumbs,
