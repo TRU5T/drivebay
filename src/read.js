@@ -33,20 +33,42 @@ export async function list(rel) {
   return abs === ROOT ? out.filter((e) => e.type === 'dir') : out;
 }
 
+// Section names are remembered per share, so they survive changes in disk size.
+const LABELS = path.join(CONFIG_DIR, 'labels.json');
+async function loadLabels() {
+  try { return new Map(JSON.parse(await fs.readFile(LABELS, 'utf8'))); }
+  catch (e) { if (e.code !== 'ENOENT') console.error('Ignoring unreadable labels.json:', e.message); return new Map(); }
+}
+export async function setLabel(shares, label) {
+  const name = typeof label === 'string' ? label.trim() : '';
+  if (!name || name.length > 40) throw new HttpError(400, 'Use a name between 1 and 40 characters.');
+  const known = new Set((await list('/')).map((s) => s.name));
+  const labels = await loadLabels();
+  for (const s of shares) if (known.has(s)) labels.set(s, name);
+  await fs.writeFile(LABELS + '.tmp', JSON.stringify([...labels]));
+  await fs.rename(LABELS + '.tmp', LABELS);
+}
+
 /** Shares grouped by the storage they sit on, so shared free space is shown once. */
 export async function storage() {
-  const pools = new Map();
+  const pools = [];
   for (const s of await list('/')) {
     const st = await fs.statfs(path.join(ROOT, s.name)).catch(() => null);
     const total = st ? st.blocks * st.bsize : 0;
     const free = st ? st.bavail * st.bsize : 0;
-    const key = `${total}:${free}`;
-    if (!pools.has(key)) pools.set(key, { total, free, shares: [] });
-    pools.get(key).shares.push(s.name);
+    // Free space drifts between two reads on a busy server, so allow a little slack.
+    const same = pools.find((p) => p.total === total && Math.abs(p.free - free) <= total / 1000);
+    if (same) same.shares.push(s.name); else pools.push({ total, free, shares: [s.name] });
   }
   const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare;
-  for (const p of pools.values()) p.shares.sort(byName);
-  return [...pools.values()].sort((a, b) => b.shares.length - a.shares.length);
+  for (const p of pools) p.shares.sort(byName);
+  pools.sort((a, b) => b.shares.length - a.shares.length || b.total - a.total || byName(a.shares[0], b.shares[0]));
+  const labels = await loadLabels();
+  pools.forEach((p, i) => {
+    const named = p.shares.find((s) => labels.has(s));
+    p.label = named ? labels.get(named) : pools.length > 1 ? `Storage ${i + 1}` : 'Shares';
+  });
+  return pools;
 }
 
 export async function search(rel, query, signal, limit = 500, ms = 30_000) {

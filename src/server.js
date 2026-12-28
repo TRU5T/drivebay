@@ -75,6 +75,8 @@ const routes = {
     res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename*=UTF-8''${read.encodeRFC5987(name)}.zip` });
     await read.zip(res, paths, closed(res));
   },
+  // A display setting, not a file change, so it also works in read-only mode.
+  'POST /api/label': async ({ req, res }) => { const b = await body(req); await read.setLabel(strings(b.shares), b.label); json(res, {}); },
   'POST /api/jobs/cancel': async ({ req, res }) => { ops.cancelJob((await body(req)).id); json(res, {}); },
 };
 

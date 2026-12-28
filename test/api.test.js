@@ -79,6 +79,14 @@ test('lists, searches and serves ranges', async () => {
   assert.match((await call('GET', '/api/file?path=/A/page.html')).headers.get('content-disposition'), /^attachment/);
 });
 
+test('storage sections have names that can be changed', async () => {
+  const pools = async () => (await (await call('GET', '/api/storage')).json()).pools;
+  assert.equal((await pools())[0].label, 'Shares');
+  assert.equal((await call('POST', '/api/label', { shares: ['A', 'B'], label: ' Array ' })).status, 200);
+  assert.equal((await pools())[0].label, 'Array');
+  assert.equal((await call('POST', '/api/label', { shares: ['A'], label: '  ' })).status, 400);
+});
+
 test('uploads, with each conflict choice', async () => {
   const up = (body, c = '') => call('PUT', `/api/upload?path=/B&name=${encodeURIComponent('dir/ü 1.txt')}&conflict=${c}`, body);
   assert.equal((await up('v1')).status, 200);

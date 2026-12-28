@@ -34,7 +34,11 @@ With Docker Compose instead: put `PASSWORD=...` in a `.env` file next to `docker
 | Path | Purpose |
 | --- | --- |
 | `/data` | Each folder in here appears as a share. Map `/mnt/user`, or map single shares such as `/mnt/user/Media` to `/data/Media`. |
-| `/config` | Sign-in key and cached thumbnails. |
+| `/config` | Sign-in key, sidebar section names and cached thumbnails. |
+
+## Sidebar sections
+
+Shares that sit on the same storage are grouped, with one free-space bar per group. Groups start out as "Storage 1", "Storage 2" and so on; use the pencil to give each one its own name, such as Array or Cache.
 
 ## Good to know
 

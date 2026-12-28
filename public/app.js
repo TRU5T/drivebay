@@ -186,7 +186,8 @@ function renderRail() {
       const used = p.total ? 1 - p.free / p.total : 0;
       const fill = h('i', { className: used > .92 ? 'full' : '' });
       fill.style.width = `${used * 100}%`;
-      return h('section', { className: 'pool' },
+      return h('section', { className: 'pool', 'aria-label': p.label },
+        h('div', { className: 'pool-name' }, h('h2', { title: p.label }, p.label), btn('edit', `Rename ${p.label}`, () => labelPool(p), { only: true })),
         p.total > 0 && h('div', { className: 'meter' }, h('strong', {}, bytes(p.free)), ` free of ${bytes(p.total)}`, h('div', { className: 'bar' }, fill)),
         p.shares.map((s) => bay('bay', s, s === current, () => go('/' + s))));
     }),
@@ -410,6 +411,11 @@ const rename = attempt(async (e) => {
   const name = await ask({ title: `Rename “${e.name}”`, input: e.name, actions: [{ label: 'Rename' }] });
   if (name == null || name === e.name) return;
   await api('POST', '/api/rename', { path: e.path, name }); refresh();
+});
+const labelPool = attempt(async (p) => {
+  const label = await ask({ title: 'Name this section', body: `Holds ${p.shares.join(', ')}`, input: p.label, actions: [{ label: 'Save name' }] });
+  if (label == null || label === p.label) return;
+  await api('POST', '/api/label', { shares: p.shares, label }); await loadStorage();
 });
 const run = attempt(async (url, data) => { await api('POST', url, data); pollJobs(); });
 const toTrash = (sel) => run('/api/trash', { paths: sel.map((e) => e.path) });
