@@ -1,0 +1,34 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>Drivebay</Name>
+  <Repository>ghcr.io/tru5t/drivebay:latest</Repository>
+  <Registry>https://github.com/TRU5T/drivebay/pkgs/container/drivebay</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/TRU5T/drivebay/issues</Support>
+  <Project>https://github.com/TRU5T/drivebay</Project>
+  <Overview>Web file manager for your Unraid shares: browse, search, upload, preview, edit, copy, move and delete with a trash you can restore from.[br][br]
+Map /mnt/user, or single shares, under /data. Do NOT map /mnt/user and /mnt/diskN together: copying between them can destroy files.[br][br]
+Set Read-only to true to look around without being able to change anything.</Overview>
+  <Category>Tools: Productivity:</Category>
+  <WebUI>http://[IP]:[PORT:8080]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/TRU5T/drivebay/main/unraid/drivebay.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/TRU5T/drivebay/main/assets/logo.png</Icon>
+  <ExtraParams/>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires>Keep this container on your LAN or VPN. Anyone with the password can change every file in the mapped shares.</Requires>
+  <Config Name="Web port" Target="8080" Default="8088" Mode="tcp" Description="Port for the web page" Type="Port" Display="always" Required="true" Mask="false">8088</Config>
+  <Config Name="Shares" Target="/data" Default="/mnt/user" Mode="rw" Description="Each folder in here appears as a share" Type="Path" Display="always" Required="true" Mask="false">/mnt/user</Config>
+  <Config Name="App data" Target="/config" Default="/mnt/user/appdata/drivebay" Mode="rw" Description="Sign-in key and thumbnails" Type="Path" Display="advanced" Required="true" Mask="false">/mnt/user/appdata/drivebay</Config>
+  <Config Name="Password" Target="PASSWORD" Default="" Description="Password for signing in. Leave empty to have one generated and printed in the log" Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="Read-only" Target="READ_ONLY" Default="false|true" Description="Block every change to your files" Type="Variable" Display="always" Required="false" Mask="false">false</Config>
+  <Config Name="PUID" Target="PUID" Default="99" Description="User that owns your files" Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Description="Group that owns your files" Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+  <Config Name="UMASK" Target="UMASK" Default="000" Description="Permissions mask for new files" Type="Variable" Display="advanced" Required="false" Mask="false">000</Config>
+</Container>

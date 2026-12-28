@@ -1,0 +1,17 @@
+services:
+  drivebay:
+    build: .
+    image: ghcr.io/tru5t/drivebay:latest
+    container_name: drivebay
+    restart: unless-stopped
+    ports:
+      - "8088:8080"
+    environment:
+      PASSWORD: ${PASSWORD:?Set PASSWORD in a .env file next to this one}
+      PUID: 99      # nobody, the owner of files on Unraid
+      PGID: 100     # users
+      UMASK: "000"  # Unraid's convention, so SMB users can edit uploaded files
+      READ_ONLY: "false"
+    volumes:
+      - /mnt/user:/data
+      - /mnt/user/appdata/drivebay:/config
