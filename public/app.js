@@ -10,7 +10,7 @@ const ICONS = {
   bay: 'M4 8h16a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1zM7 12h7M18 12h.01',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',
   up: 'M12 16V4M7 9l5-5 5 5M4 20h16', down: 'M12 4v12M7 11l5 5 5-5M4 20h16',
-  plus: 'M12 5v14M5 12h14', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
+  plus: 'M12 5v14M5 12h14', check: 'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM8 12l3 3 5-6', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1', move: 'M4 12h15M13 6l6 6-6 6', edit: 'M4 20h4L19 9l-4-4L4 16z',
   info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01', more: 'M5 12h.01M12 12h.01M19 12h.01',
   rows: 'M4 6h16M4 12h16M4 18h16', tiles: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
@@ -47,6 +47,7 @@ function bytes(n) {
   return `${i && n < 100 ? n.toFixed(1) : Math.round(n)} ${u[i]}`;
 }
 const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const dayFmt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const when = (ms) => (ms ? dateFmt.format(ms) : '');
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const parentOf = (p) => p.slice(0, p.lastIndexOf('/')) || '/';
@@ -77,13 +78,18 @@ async function api(method, url, data, signal) {
 // ---------- state ----------
 const S = {
   mode: 'files', path: '/', query: '', entries: [], truncated: false, error: '', loading: false,
-  picked: new Set(), anchor: null, clip: null, stores: [], shares: [], readOnly: false,
+  picked: new Set(), selecting: false, anchor: null, clip: null, stores: [], shares: [], readOnly: false,
   view: localStorage.view === 'grid' ? 'grid' : 'list', sort: localStorage.sort || 'name', desc: localStorage.desc === '1',
 };
 let ui = {};
 let loadCtl;
 const keyOf = (e) => e.id ?? e.path;
 const pickedEntries = () => S.entries.filter((e) => S.picked.has(keyOf(e)));
+// Phones get a shorter toolbar, and checkboxes only after pressing Select.
+const phone = matchMedia('(max-width: 760px)');
+const choosing = () => !phone.matches || S.selecting;
+const atHome = () => S.mode === 'files' && S.path === '/';
+const doneSelecting = () => { S.selecting = false; S.picked.clear(); paint(); };
 const canWrite = () => !S.readOnly && S.mode === 'files' && S.path !== '/';
 // Search results may include shares themselves, which cannot be changed.
 const mutable = (list) => !S.readOnly && list.length > 0 && list.every((e) => parentOf(e.path) !== '/');
@@ -124,7 +130,7 @@ function navigate() {
   fromTop = false;
   if (!known) return load();
   Object.assign(S, { entries: known.entries, truncated: known.truncated, anchor: null, error: '', loading: false });
-  S.picked.clear(); sortEntries(); waiting(false); render();
+  S.picked.clear(); S.selecting = false; sortEntries(); waiting(false); render();
   ui.list.scrollTop = top;
   load({ keep: true }); // quietly pick up anything that changed
 }
@@ -134,15 +140,16 @@ function waiting(on) { ui.list.inert = on; ui.wait.hidden = !on; }
 async function load({ keep = false } = {}) {
   loadCtl?.abort();
   const ctl = loadCtl = new AbortController();
-  if (!keep) { S.picked.clear(); S.anchor = null; S.loading = true; S.error = ''; waiting(true); render(); }
+  if (!keep) { S.picked.clear(); S.selecting = false; S.anchor = null; S.loading = true; S.error = ''; waiting(true); render(); }
   const url = S.mode === 'trash' ? '/api/trash' : S.mode === 'search' ? `/api/search?path=${enc(S.path)}&q=${enc(S.query)}` : `/api/list?path=${enc(S.path)}`;
   try {
     const r = await api('GET', url, undefined, ctl.signal);
     if (ctl !== loadCtl) return;
-    const before = keep && !S.loading && !S.error && JSON.stringify(S.entries);
+    const old = keep && !S.loading && !S.error && S.entries;
     S.entries = r.entries; S.truncated = !!r.truncated; S.error = '';
     sortEntries();
-    if (before && before === JSON.stringify(S.entries)) return; // nothing new to draw
+    // Nothing new to draw. Keep the old objects: the rows on screen refer to them.
+    if (old && JSON.stringify(old) === JSON.stringify(S.entries)) { S.entries = old; return; }
     const alive = new Set(S.entries.map(keyOf));
     for (const k of S.picked) if (!alive.has(k)) S.picked.delete(k);
   } catch (e) {
@@ -155,7 +162,7 @@ async function load({ keep = false } = {}) {
   render();
 }
 async function loadStorage() {
-  try { const r = await api('GET', '/api/storage'); S.stores = r.stores; S.shares = r.shares; S.readOnly = r.readOnly; renderRail(); renderTools(); }
+  try { const r = await api('GET', '/api/storage'); S.stores = r.stores; S.shares = r.shares; S.readOnly = r.readOnly; renderRail(); renderTools(); if (atHome() && !S.loading) renderList(); }
   catch (e) { fail(e); }
 }
 const refresh = () => { visited.clear(); load({ keep: true }); loadStorage(); };
@@ -189,19 +196,21 @@ function start() {
   ui.dock = h('div', { className: 'dock', role: 'status' });
   ui.files = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => pickUpload(ui.files) });
   ui.folder = h('input', { type: 'file', webkitdirectory: true, hidden: true, onchange: () => pickUpload(ui.folder) });
-  const main = h('main', { className: 'pane' },
-    h('div', { className: 'top' },
-      btn('rows', 'Show shares', (e) => { e.stopPropagation(); ui.rail.classList.toggle('open'); }, { only: true, cls: 'menu-btn' }),
-      ui.crumbs,
-      h('form', { className: 'search', role: 'search', onsubmit: (e) => {
-        e.preventDefault();
-        const q = ui.search.value.trim(), at = S.mode === 'trash' ? '/' : S.path;
-        location.hash = pathHash(at) + (q ? '?q=' + enc(q) : '');
-      } }, icon('search'), ui.search)),
-    ui.tools, ui.wait, ui.list, ui.drop);
-  main.addEventListener('click', () => ui.rail.classList.remove('open'));
+  ui.bar = h('div', { className: 'actbar', hidden: true });
+  ui.top = h('div', { className: 'top' },
+      btn('rows', 'Show shares', (e) => { e.stopPropagation(); ui.rail.classList.add('open'); }, { only: true, cls: 'menu-btn' }),
+    ui.crumbs,
+    btn('search', 'Search', () => { if (ui.top.classList.toggle('finding')) ui.search.focus(); }, { only: true, cls: 'find-btn' }),
+    h('form', { className: 'search', role: 'search', onsubmit: (e) => {
+      e.preventDefault(); ui.search.blur();
+      const q = ui.search.value.trim();
+      location.hash = pathHash(S.path) + (q ? '?q=' + enc(q) : '');
+    } }, icon('search'), ui.search));
+  const main = h('main', { className: 'pane' }, ui.top, ui.tools, ui.wait, ui.list, ui.bar, ui.drop);
+  // Covers the page while the sidebar is open, so a tap beside it only closes it.
+  const scrim = h('div', { className: 'scrim', onclick: () => ui.rail.classList.remove('open') });
   bindDrop(main);
-  document.body.replaceChildren(h('div', { className: 'app' }, ui.rail, main), ui.dock, ui.files, ui.folder);
+  document.body.replaceChildren(h('div', { className: 'app' }, ui.rail, scrim, main), ui.dock, ui.files, ui.folder);
   load(); loadStorage(); pollJobs();
 }
 
@@ -212,23 +221,27 @@ function closeRail(then) {
   ui.rail.classList.remove('open');
   requestAnimationFrame(() => requestAnimationFrame(then));
 }
+function storage() {
+  return S.stores.length > 0 && h('section', { className: 'stores' }, h('h2', {}, 'Storage'), S.stores.map((p) => {
+    const used = p.total ? 1 - p.free / p.total : 0;
+    const fill = h('i', { className: used > .92 ? 'full' : '' });
+    fill.style.width = `${used * 100}%`;
+    return h('div', { className: 'store' },
+      h('button', { type: 'button', className: 'store-name', title: `Rename ${p.label}`, onclick: () => labelStore(p) }, h('span', {}, p.label), icon('edit')),
+      p.total > 0 && [h('div', { className: 'bar' }, fill), h('p', {}, `${bytes(p.free)} free of ${bytes(p.total)}`)]);
+  }));
+}
+const storedOn = (name) => (S.stores.length > 1 && S.shares.find((s) => s.name === name)?.on.map((i) => S.stores[i].label).join(' + ')) || '';
 function renderRail() {
   if (!ui.rail) return;
   const current = S.mode === 'trash' ? null : S.path.split('/')[1];
   const bay = (ico, label, on, click) => h('button', { type: 'button', className: 'bay', title: label, 'aria-current': on ? 'page' : null, onclick: () => closeRail(click) }, icon(ico), h('span', {}, label));
   ui.rail.replaceChildren(...[
     h('div', { className: 'brand' }, h('img', { src: '/icon.svg', alt: '' }), 'Drivebay'),
-    S.stores.length > 0 && h('section', { className: 'stores' }, h('h2', {}, 'Storage'), S.stores.map((p) => {
-      const used = p.total ? 1 - p.free / p.total : 0;
-      const fill = h('i', { className: used > .92 ? 'full' : '' });
-      fill.style.width = `${used * 100}%`;
-      return h('div', { className: 'store' },
-        h('button', { type: 'button', className: 'store-name', title: `Rename ${p.label}`, onclick: () => labelStore(p) }, h('span', {}, p.label), icon('edit')),
-        p.total > 0 && [h('div', { className: 'bar' }, fill), h('p', {}, `${bytes(p.free)} free of ${bytes(p.total)}`)]);
-    })),
+    storage(),
     h('section', { className: 'shares' }, h('h2', {}, 'Shares'), S.shares.map((s) => {
       const el = bay('bay', s.name, s.name === current, () => go('/' + s.name));
-      if (S.stores.length > 1) el.append(h('small', {}, s.on.map((i) => S.stores[i].label).join(' + ')));
+      if (storedOn(s.name)) el.append(h('small', {}, storedOn(s.name)));
       return el;
     })),
     h('div', { className: 'end' },
@@ -243,6 +256,9 @@ function render() {
   const name = S.mode === 'trash' ? 'Trash' : S.path.split('/').at(-1) || 'All shares';
   document.title = `${name} - Drivebay`;
   if (document.activeElement !== ui.search) ui.search.value = S.query;
+  ui.top.classList.toggle('finding', S.mode === 'search');
+  ui.top.classList.toggle('no-search', S.mode === 'trash');
+  ui.search.placeholder = S.path === '/' ? 'Search all shares' : 'Search this folder';
 }
 
 function renderCrumbs() {
@@ -252,34 +268,55 @@ function renderCrumbs() {
   segs.forEach((s, i) => out.push(h('span', { className: 'sep' }, '/'), h('button', { type: 'button', onclick: () => go('/' + segs.slice(0, i + 1).join('/')) }, s)));
   ui.crumbs.replaceChildren(...out);
   ui.crumbs.scrollLeft = 1e6;
+  ui.crumbs.classList.toggle('long', ui.crumbs.scrollLeft > 0);
 }
+
+const trashActions = (sel) => (S.readOnly ? [] : [
+  { icon: 'back', label: 'Restore', run: () => run('/api/trash/restore', { ids: sel.map(keyOf) }) },
+  { icon: 'trash', label: 'Delete forever', cls: 'danger', run: () => purge(sel) }]);
+const actsOn = (sel) => (S.mode === 'trash' ? trashActions(sel) : actionsFor(sel));
 
 function renderTools() {
   if (!ui.tools) return;
-  const sel = pickedEntries(), n = sel.length, out = [];
-  if (S.mode === 'trash') {
-    if (n) out.push(h('span', { className: 'count' }, `${n} selected`));
-    if (!S.readOnly) out.push(
-      btn('back', 'Restore', () => run('/api/trash/restore', { ids: sel.map(keyOf) }), { disabled: !n }),
-      btn('trash', n ? 'Delete forever' : 'Empty trash', () => purge(n ? sel : S.entries), { cls: 'danger', disabled: !S.entries.length }));
-  } else if (n) {
-    out.push(h('span', { className: 'count' }, `${n} selected`), ...actionsFor(sel).map((a) => btn(a.icon, a.label, a.run, { cls: a.cls })),
-      btn('close', 'Clear selection', () => { S.picked.clear(); paint(); }, { only: true }));
+  const sel = pickedEntries(), n = sel.length, small = phone.matches, out = [];
+  const count = (text) => h('span', { className: 'count' }, text), gap = h('span', { className: 'gap' });
+  const select = small && S.entries.length > 0 && !atHome() && btn('check', 'Select', () => { S.selecting = true; paint(); });
+  ui.list.classList.toggle('choosing', choosing());
+  // On a phone the actions for a selection sit along the bottom, all in reach.
+  ui.bar.hidden = !(small && S.selecting && n);
+  ui.bar.replaceChildren(...(ui.bar.hidden ? [] : actsOn(sel).map((a) => h('button', { type: 'button', className: a.cls ?? '', onclick: () => { if (a.label !== 'Details') doneSelecting(); a.run(); } }, icon(a.icon), h('span', {}, a.short ?? a.label)))));
+  if (small && S.selecting) {
+    const all = n === S.entries.length;
+    return ui.tools.replaceChildren(count(n ? `${n} selected` : 'Tap items to select'), gap,
+      btn(null, all ? 'Select none' : 'Select all', () => { S.picked = new Set(all ? [] : S.entries.map(keyOf)); paint(); }), btn(null, 'Done', doneSelecting));
+  }
+  if (n && !small) out.push(count(`${n} selected`), actsOn(sel).map((a) => btn(a.icon, a.label, a.run, { cls: a.cls })),
+    btn('close', 'Clear selection', () => { S.picked.clear(); paint(); }, { only: true }));
+  else if (S.mode === 'trash') {
+    if (!S.readOnly && S.entries.length) out.push(btn('trash', 'Empty trash', () => purge(S.entries), { cls: 'danger' }));
+    out.push(select);
   } else if (S.clip && !S.readOnly) {
-    out.push(
-      btn(null, `${S.clip.kind === 'move' ? 'Move' : 'Copy'} ${many(S.clip.paths.length, 'item')} here`, paste, { cls: 'main', disabled: !canWrite() }),
+    const what = `${S.clip.kind === 'move' ? 'Move' : 'Copy'} ${many(S.clip.paths.length, 'item')}`;
+    out.push(canWrite() ? btn(null, `${what} here`, paste, { cls: 'main' }) : count(`${what}: open a folder`),
       btn(null, 'Cancel', () => { S.clip = null; paint(); }));
-  } else if (!S.readOnly) {
-    const off = { disabled: !canWrite() };
-    out.push(
-      btn('up', 'Upload files', () => ui.files.click(), off), btn('dir', 'Upload folder', () => ui.folder.click(), off),
-      btn('plus', 'New folder', () => create('folder'), off), btn('text', 'New text file', () => create('newfile'), off));
-  } else out.push(h('span', { className: 'count' }, 'Read-only'));
-  out.push(h('span', { className: 'gap' }), btn('reload', 'Refresh', refresh, { only: true }));
+  } else if (S.mode === 'search') {
+    if (!S.loading && !S.error) out.push(count(many(S.entries.length, 'result')));
+    out.push(btn(small ? null : 'close', small ? 'Clear' : 'Clear search', () => go(S.path)), select);
+  } else if (atHome()) out.push(S.entries.length > 0 && count(many(S.entries.length, 'share')));
+  else {
+    const make = canWrite() ? [
+      { icon: 'up', label: 'Upload files', run: () => ui.files.click() }, { icon: 'dir', label: 'Upload folder', run: () => ui.folder.click() },
+      { icon: 'plus', label: 'New folder', run: () => create('folder') }, { icon: 'text', label: 'New text file', run: () => create('newfile') }] : [];
+    if (!make.length) out.push(count('Read-only'));
+    else if (small) out.push(btn('plus', 'Add', (e) => { const b = e.currentTarget.getBoundingClientRect(); popup(b.left, b.bottom + 4, make); }));
+    else out.push(make.map((a) => btn(a.icon, a.label, a.run)));
+    out.push(select);
+  }
+  out.push(gap, btn('reload', 'Refresh', refresh, { only: true }));
   if (S.mode !== 'trash') out.push(btn(S.view === 'grid' ? 'rows' : 'tiles', S.view === 'grid' ? 'Show as list' : 'Show as grid', () => {
     S.view = localStorage.view = S.view === 'grid' ? 'list' : 'grid'; render();
   }, { only: true }));
-  ui.tools.replaceChildren(...out);
+  ui.tools.replaceChildren(...out.flat().filter(Boolean));
 }
 
 function actionsFor(sel) {
@@ -291,7 +328,7 @@ function actionsFor(sel) {
     can && { icon: 'move', label: 'Move', run: clip('move') },
     can && one && { icon: 'edit', label: 'Rename', run: () => rename(one) },
     { icon: 'info', label: 'Details', run: () => details(sel) },
-    can && { icon: 'trash', label: 'Move to trash', cls: 'danger', run: () => toTrash(sel) },
+    can && { icon: 'trash', label: 'Move to trash', short: 'Trash', cls: 'danger', run: () => toTrash(sel) },
   ].filter(Boolean);
 }
 
@@ -312,9 +349,11 @@ function renderList() {
   const holder = grid ? h('div', { className: 'grid' }) : box;
   const parts = [];
   if (S.truncated) parts.push(h('p', { className: 'empty' }, `The search stopped early with ${many(S.entries.length, 'result')}. Search inside a smaller folder to see the rest.`));
-  if (!grid) parts.push(headRow());
+  if (atHome() && phone.matches) parts.push(storage(), h('h2', { className: 'part' }, 'Shares'));
+  ui.all = null;
+  if (!grid && !atHome()) parts.push(headRow());
   if (grid) parts.push(holder);
-  box.replaceChildren(...parts);
+  box.replaceChildren(...parts.filter(Boolean));
   let shown = 0;
   const end = h('div');
   const add = () => {
@@ -335,7 +374,7 @@ function emptyState() {
   const [title, text] = S.mode === 'trash' ? ['Trash is empty', 'Files you delete wait here until you delete them forever.']
     : S.mode === 'search' ? ['Nothing found', `No names in this folder contain “${S.query}”.`]
     : S.path === '/' ? ['No shares found', 'Map a folder such as /mnt/user to /data in the container settings, then restart it.']
-    : ['This folder is empty', canWrite() ? 'Drop files here to upload them.' : ''];
+    : ['This folder is empty', canWrite() && !matchMedia('(pointer: coarse)').matches ? 'Drop files here to upload them.' : ''];
   return h('div', { className: 'empty' }, h('h2', {}, title), text && h('p', {}, text), S.mode === 'files' && canWrite() && btn('up', 'Upload files', () => ui.files.click(), { cls: 'main' }));
 }
 function headRow() {
@@ -350,26 +389,26 @@ function headRow() {
 // The browser undoes a cancelled checkbox click after this handler, so paint again.
 const pickbox = (e) => h('label', { className: 'pickbox', onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); toggle(e, ev.shiftKey); setTimeout(paint); } }, h('input', { type: 'checkbox', 'aria-label': `Select ${e.name}`, onkeydown: (ev) => { if (ev.key === ' ') { ev.preventDefault(); toggle(e, ev.shiftKey); } } }));
 const where = (e) => (S.mode === 'trash' ? `from ${parentOf(e.from)}` : S.mode === 'search' ? `in ${parentOf(e.path)}` : null);
+const meta = (e) => (atHome() ? storedOn(e.name) : [bytes(e.size), where(e) ?? (e.mtime && dayFmt.format(e.mtime))].filter(Boolean).join(', '));
 function common(e, cls, ...kids) {
-  const el = h('div', { className: cls, onclick: (ev) => { if (!ev.target.closest('button')) toggle(e, ev.shiftKey); }, oncontextmenu: (ev) => {
+  const el = h('div', { className: cls, onclick: (ev) => { if (ev.target.closest('button')) return; if (choosing() && !atHome()) toggle(e, ev.shiftKey); else open(e); }, oncontextmenu: (ev) => {
     ev.preventDefault();
-    if (!S.picked.has(keyOf(e))) { S.picked = new Set([keyOf(e)]); paint(); }
-    openMenu(ev.clientX, ev.clientY);
+    openMenu(ev.clientX, ev.clientY, e);
   } }, ...kids);
   el.dataset.key = keyOf(e);
   return el;
 }
 const glyph = (e) => { const k = kindOf(e); return icon(ICONS[k] ? k : 'file', k === 'dir' ? 'dir' : 'file'); };
 const nameBtn = (e, pic) => h('button', { type: 'button', className: 'name', title: e.name, onclick: (ev) => {
-  if (ev.ctrlKey || ev.metaKey || ev.shiftKey || S.mode === 'trash') return toggle(e, ev.shiftKey);
+  if (ev.ctrlKey || ev.metaKey || ev.shiftKey || (phone.matches && S.selecting)) return toggle(e, ev.shiftKey);
+  if (S.mode === 'trash') { if (!phone.matches) return toggle(e); const b = ev.currentTarget.getBoundingClientRect(); return openMenu(b.left, b.bottom, e); }
   open(e);
-} }, pic, h('span', {}, h('b', {}, e.name), where(e) && h('small', {}, where(e))));
+} }, pic, h('span', {}, h('b', {}, e.name), where(e) && h('small', {}, where(e)), h('small', { className: 'meta' }, meta(e))));
 function row(e) {
-  return common(e, 'row', pickbox(e), nameBtn(e, glyph(e)), h('span', { className: 'num' }, bytes(e.size)), h('span', { className: 'when' }, when(e.mtime)),
+  return common(e, 'row', pickbox(e), nameBtn(e, glyph(e)), h('span', { className: 'num' }, atHome() ? storedOn(e.name) : bytes(e.size)), h('span', { className: 'when' }, when(e.mtime)),
     btn('more', `Actions for ${e.name}`, (ev) => {
       ev.stopPropagation();
-      S.picked = new Set([keyOf(e)]); paint();
-      const r = ev.currentTarget.getBoundingClientRect(); openMenu(r.right, r.bottom);
+      const r = ev.currentTarget.getBoundingClientRect(); openMenu(r.right, r.bottom, e);
     }, { only: true }));
 }
 function tile(e) {
@@ -402,13 +441,14 @@ function open(e) {
 
 // ---------- menu ----------
 let menu;
-const closeMenu = () => { menu?.remove(); menu = null; };
-function openMenu(x, y) {
+const closeMenu = () => { menu?.remove(); menu = null; ui.list?.querySelector('.menued')?.classList.remove('menued'); };
+/** The menu for one item, or for the whole selection when the item is part of it. */
+function openMenu(x, y, e) {
+  popup(x, y, actsOn(S.picked.has(keyOf(e)) ? pickedEntries() : [e]));
+  if (menu) [...ui.list.querySelectorAll('[data-key]')].find((el) => el.dataset.key === keyOf(e))?.classList.add('menued');
+}
+function popup(x, y, acts) {
   closeMenu();
-  const sel = pickedEntries();
-  const acts = S.mode === 'trash'
-    ? (S.readOnly ? [] : [{ icon: 'back', label: 'Restore', run: () => run('/api/trash/restore', { ids: sel.map(keyOf) }) }, { icon: 'trash', label: 'Delete forever', cls: 'danger', run: () => purge(sel) }])
-    : actionsFor(sel);
   if (!acts.length) return;
   menu = h('div', { className: 'menu' }, acts.map((a) => btn(a.icon, a.label, () => { closeMenu(); a.run(); }, { cls: a.cls })));
   document.body.append(menu);
@@ -623,14 +663,22 @@ function preview(first) {
   const files = S.entries.filter((e) => e.type === 'file');
   let e = first, dirty = false, textarea, info;
   const title = h('h2', {}), stage = h('div', { className: 'stage' });
-  const saveBtn = btn(null, 'Save changes', attempt(saveText), { cls: 'main', hidden: true });
+  const saveBtn = btn(null, 'Save', attempt(saveText), { cls: 'main', hidden: true });
   const step = async (n) => {
     const next = files[files.indexOf(e) + n];
     if (next && await leave()) show(next);
   };
   const prev = btn('prev', 'Previous file', () => step(-1), { only: true }), next = btn('next', 'Next file', () => step(1), { only: true });
-  const close = async () => { if (await leave()) d.close(); };
-  const d = h('dialog', { className: 'view', tabIndex: -1, oncancel: (ev) => { ev.preventDefault(); close(); }, onclose: () => d.remove(), onkeydown: (ev) => {
+  // The open file is a step in the history, so swiping or pressing Back closes it.
+  let leaving = false;
+  const close = () => { if (!leaving) { leaving = true; if (history.state?.view) history.back(); else onBack(); } };
+  const onBack = async () => {
+    if (!d.isConnected) return removeEventListener('popstate', onBack);
+    leaving = true;
+    if (await leave()) d.close();
+    else if (d.isConnected) { history.pushState({ view: 1 }, ''); leaving = false; }
+  };
+  const d = h('dialog', { className: 'view', tabIndex: -1, oncancel: (ev) => { ev.preventDefault(); close(); }, onclose: () => { removeEventListener('popstate', onBack); d.remove(); }, onkeydown: (ev) => {
     if (/^(TEXTAREA|VIDEO|AUDIO|INPUT)$/.test(ev.target.tagName)) {
       if ((ev.ctrlKey || ev.metaKey) && ev.key === 's' && textarea) { ev.preventDefault(); if (dirty) saveBtn.click(); }
       return;
@@ -670,6 +718,14 @@ function preview(first) {
       textarea.setSelectionRange(0, 0);
     } catch (err) { if (e === target && !err.quiet) stage.replaceChildren(nothing(err.message)); }
   }
+  let from = null;
+  stage.addEventListener('touchstart', (ev) => { const t = ev.touches[0]; from = ev.touches.length === 1 && kindOf(e) === 'image' && visualViewport.scale < 1.05 && t.clientX > 30 && t.clientX < innerWidth - 30 ? t : null; }, { passive: true });
+  stage.addEventListener('touchend', (ev) => {
+    const t = ev.changedTouches[0], dx = from ? t.clientX - from.clientX : 0;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(t.clientY - from.clientY)) step(dx < 0 ? 1 : -1);
+    from = null;
+  });
+  history.pushState({ view: 1 }, ''); addEventListener('popstate', onBack);
   document.body.append(d); d.showModal(); show(first);
 }
 
@@ -694,7 +750,7 @@ addEventListener('keydown', (ev) => {
   else if (key === 'delete') fn = files ? act('Move to trash') : sel.length && !S.readOnly && (() => purge(sel));
   else if (key === 'f2') fn = act('Rename');
   else if (key === '/') fn = () => ui.search.focus();
-  else if (key === 'escape' && S.picked.size) fn = () => { S.picked.clear(); paint(); };
+  else if (key === 'escape' && (S.picked.size || S.selecting)) fn = doneSelecting;
   else if (key === 'backspace' && files && S.path !== '/') fn = () => go(parentOf(S.path));
   else if (key === 'arrowdown' || key === 'arrowup') fn = () => {
     const names = [...ui.list.querySelectorAll('.name')], i = names.indexOf(document.activeElement.closest('[data-key]')?.querySelector('.name'));
@@ -702,6 +758,12 @@ addEventListener('keydown', (ev) => {
   };
   if (fn) { ev.preventDefault(); fn(); }
 });
-addEventListener('hashchange', () => { if (ui.list) { closeMenu(); navigate(); } });
+addEventListener('hashchange', () => {
+  if (!ui.list) return;
+  closeMenu(); ui.rail.classList.remove('open');
+  document.querySelectorAll('dialog.ask').forEach((d) => d.close());
+  navigate();
+});
+phone.addEventListener('change', () => { S.selecting = false; render(); });
 
 start();
